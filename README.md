@@ -1,4 +1,19 @@
-# WakeOnLan (`by xion`)
+<p align="center">
+  <img src="assets/logo.png" width="180" alt="WakeOnLan Xion Logo">
+</p>
+
+<h1 align="center">WakeOnLan</h1>
+
+<p align="center">
+  <b>by xion</b>
+</p>
+
+<p align="center">
+  Remote PC Control • Wake-on-LAN • Biometric Unlock
+</p>
+
+<p align="center">
+  <img
 
 A self-hosted **Wake-on-LAN**, **Remote Power Control**, and **Mobile Biometric Fingerprint Unlock** suite for **Windows** and **Android** over local Wi-Fi.
 
