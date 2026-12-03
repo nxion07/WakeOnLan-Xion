@@ -327,13 +327,13 @@ public:
         {
             pfd->cpft = CPFT_TILE_IMAGE;
             pfd->pszLabel = nullptr;
-            pfd->guidFieldType = CPFG_CREDENTIAL_PROVIDER_LOGO;
+            pfd->guidFieldType = GUID_NULL;
         }
         else
         {
             pfd->cpft = CPFT_LARGE_TEXT;
             pfd->pszLabel = nullptr;
-            pfd->guidFieldType = CPFG_CREDENTIAL_PROVIDER_LABEL;
+            pfd->guidFieldType = GUID_NULL;
         }
         *ppcpfd = pfd;
         return S_OK;
