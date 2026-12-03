@@ -80,6 +80,7 @@ internal sealed class StatusForm : Form
         Action onQuit)
     {
         Text = $"WakeUpOnLan-xion v{UpdateService.CurrentVersionString}";
+        Icon = TrayApplicationContext.LoadAppIcon();
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -248,7 +249,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _trayIcon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = LoadAppIcon(),
             Text = $"WakeUpOnLan-xion v{UpdateService.CurrentVersionString} (Port 20388)",
             Visible = true,
             ContextMenuStrip = menu
@@ -292,6 +293,22 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             ShowStatusWindow();
         }
+    }
+
+    public static Icon LoadAppIcon()
+    {
+        try
+        {
+            var asm = typeof(Program).Assembly;
+            var resName = asm.GetManifestResourceNames().FirstOrDefault(n => n.EndsWith("app.ico", StringComparison.OrdinalIgnoreCase));
+            if (resName is not null)
+            {
+                using var stream = asm.GetManifestResourceStream(resName);
+                if (stream is not null) return new Icon(stream);
+            }
+        }
+        catch { }
+        return SystemIcons.Application;
     }
 
     private void ShowStatusWindow()

@@ -13,7 +13,7 @@ data class AppUpdateResult(
 )
 
 object UpdateChecker {
-    const val CURRENT_VERSION = "1.1.1"
+    const val CURRENT_VERSION = "1.1.2"
     const val GITHUB_REPO = "nxion07/WakeOnLan-Xion"
 
     val isConfigured: Boolean

@@ -7,7 +7,11 @@
     <Nullable>enable</Nullable>
     <AssemblyName>WakeUpOnLan-xion</AssemblyName>
     <RootNamespace>WakeUpOnLanXion.Companion</RootNamespace>
-    <Version>1.1.1</Version>
+    <Version>1.1.2</Version>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="app.ico" />
+  </ItemGroup>
 </Project>
