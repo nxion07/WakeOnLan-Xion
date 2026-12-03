@@ -1,0 +1,15 @@
+# Gradle & Android
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+
+# .NET Windows Companion
+windows-companion/bin/
+windows-companion/obj/
+windows-companion/dist/
+windows-companion/release/
+*.exe
