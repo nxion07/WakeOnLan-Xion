@@ -13,6 +13,7 @@
 #pragma comment(lib, "secur32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "gdi32.lib")
 
 // {8A4E9C21-5F3B-4D7A-9E12-7B6C4D5E8F90}
 DEFINE_GUID(CLSID_WakeUpOnLanCredProvider,
@@ -61,7 +62,7 @@ public:
 
     IFACEMETHODIMP GetFieldState(DWORD dwFieldID, CREDENTIAL_PROVIDER_FIELD_STATE* pcpfs, CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE* pcpfis) override
     {
-        if (dwFieldID == 0)
+        if (dwFieldID == 0 || dwFieldID == 1)
         {
             *pcpfs = CPFS_DISPLAY_IN_BOTH;
             *pcpfis = CPFIS_NONE;
@@ -72,8 +73,8 @@ public:
 
     IFACEMETHODIMP GetStringValue(DWORD dwFieldID, PWSTR* ppsz) override
     {
-        if (dwFieldID != 0 || !ppsz) return E_INVALIDARG;
-        const wchar_t* label = L"WakeUpOnLan-xion Fingerprint";
+        if (dwFieldID != 1 || !ppsz) return E_INVALIDARG;
+        const wchar_t* label = L"Use your fingerprint";
         size_t bytes = (wcslen(label) + 1) * sizeof(wchar_t);
         *ppsz = static_cast<PWSTR>(CoTaskMemAlloc(bytes));
         if (!*ppsz) return E_OUTOFMEMORY;
@@ -81,7 +82,12 @@ public:
         return S_OK;
     }
 
-    IFACEMETHODIMP GetBitmapValue(DWORD, HBITMAP*) override { return E_NOTIMPL; }
+    IFACEMETHODIMP GetBitmapValue(DWORD dwFieldID, HBITMAP* phbmp) override
+    {
+        if (dwFieldID != 0 || !phbmp) return E_INVALIDARG;
+        *phbmp = CreateLockTileBitmap();
+        return (*phbmp != nullptr) ? S_OK : E_FAIL;
+    }
     IFACEMETHODIMP GetCheckboxValue(DWORD, BOOL*, PWSTR*) override { return E_NOTIMPL; }
     IFACEMETHODIMP GetSubmitButtonValue(DWORD, DWORD*) override { return E_NOTIMPL; }
     IFACEMETHODIMP GetComboBoxValueCount(DWORD, DWORD*, DWORD*) override { return E_NOTIMPL; }
@@ -179,6 +185,59 @@ public:
 private:
     ~CWakeUpOnLanCredential() { ClearCredentials(); }
 
+    static HBITMAP CreateLockTileBitmap()
+    {
+        const int size = 128;
+        BITMAPINFO bmi = {};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = size;
+        bmi.bmiHeader.biHeight = -size;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        void* bits = nullptr;
+        HDC screenDc = GetDC(nullptr);
+        HBITMAP hBmp = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!hBmp)
+        {
+            ReleaseDC(nullptr, screenDc);
+            return nullptr;
+        }
+
+        HDC memDc = CreateCompatibleDC(screenDc);
+        HGDIOBJ oldBmp = SelectObject(memDc, hBmp);
+
+        // Dark circular background
+        HBRUSH bgBrush = CreateSolidBrush(RGB(18, 20, 26));
+        RECT rc = { 0, 0, size, size };
+        FillRect(memDc, &rc, bgBrush);
+        DeleteObject(bgBrush);
+
+        // Glowing cyan outer ring
+        HPEN ringPen = CreatePen(PS_SOLID, 5, RGB(70, 195, 255));
+        HGDIOBJ oldPen = SelectObject(memDc, ringPen);
+        HGDIOBJ oldBrush = SelectObject(memDc, GetStockObject(NULL_BRUSH));
+        Ellipse(memDc, 14, 14, size - 14, size - 14);
+
+        // White power symbol arc + stem
+        HPEN symPen = CreatePen(PS_SOLID, 6, RGB(255, 255, 255));
+        SelectObject(memDc, symPen);
+        Arc(memDc, 38, 40, size - 38, size - 36, 52, 42, 76, 42);
+        MoveToEx(memDc, size / 2, 34, nullptr);
+        LineTo(memDc, size / 2, 62);
+
+        SelectObject(memDc, oldBrush);
+        SelectObject(memDc, oldPen);
+        DeleteObject(ringPen);
+        DeleteObject(symPen);
+
+        SelectObject(memDc, oldBmp);
+        DeleteDC(memDc);
+        ReleaseDC(nullptr, screenDc);
+        return hBmp;
+    }
+
     LONG _cRef;
     bool _hasCreds;
     std::wstring _domain;
@@ -251,20 +310,29 @@ public:
 
     IFACEMETHODIMP GetFieldDescriptorCount(DWORD* pdwCount) override
     {
-        *pdwCount = 1;
+        *pdwCount = 2;
         return S_OK;
     }
 
     IFACEMETHODIMP GetFieldDescriptorAt(DWORD dwIndex, CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR** ppcpfd) override
     {
-        if (dwIndex != 0 || !ppcpfd) return E_INVALIDARG;
+        if (dwIndex > 1 || !ppcpfd) return E_INVALIDARG;
         auto* pfd = static_cast<CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*>(
             CoTaskMemAlloc(sizeof(CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR)));
         if (!pfd) return E_OUTOFMEMORY;
-        pfd->dwFieldID = 0;
-        pfd->cpft = CPFT_LARGE_TEXT;
-        pfd->pszLabel = nullptr;
-        pfd->guidFieldType = GUID_NULL;
+        pfd->dwFieldID = dwIndex;
+        if (dwIndex == 0)
+        {
+            pfd->cpft = CPFT_TILE_IMAGE;
+            pfd->pszLabel = nullptr;
+            pfd->guidFieldType = CPFG_CREDENTIAL_PROVIDER_LOGO;
+        }
+        else
+        {
+            pfd->cpft = CPFT_LARGE_TEXT;
+            pfd->pszLabel = nullptr;
+            pfd->guidFieldType = CPFG_CREDENTIAL_PROVIDER_LABEL;
+        }
         *ppcpfd = pfd;
         return S_OK;
     }
