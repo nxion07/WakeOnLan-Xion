@@ -5,7 +5,12 @@ using System.Text.Json;
 
 namespace WakeUpOnLanXion.Companion;
 
-public sealed record NetworkRequest(int? Request);
+public sealed record NetworkRequest(
+    int? Request,
+    string? MacAddress = null,
+    string? Nonce = null,
+    string? Signature = null
+);
 
 public sealed record DeviceCommandRequest(string? MacAddress, DeviceCommandType? Command);
 
@@ -56,7 +61,7 @@ public sealed class CompanionServer : IDisposable
         {
             try
             {
-                var buffer = new byte[512];
+                var buffer = new byte[1024];
                 var read = await stream.ReadAsync(buffer, ct);
                 if (read <= 0) return;
 
@@ -64,23 +69,47 @@ public sealed class CompanionServer : IDisposable
                 var req = JsonSerializer.Deserialize<NetworkRequest>(text);
                 if (req?.Request is null)
                 {
-                    AppLogger.Info("Ignored non-metadata TCP packet.");
+                    AppLogger.Info("Ignored non-protocol TCP packet.");
                     return;
                 }
 
-                var meta = NetworkInfo.GetPrimaryMetadata();
-                if (meta is null)
+                string responseJson;
+                switch (req.Request.Value)
                 {
-                    AppLogger.Error("No active IPv4 network interface found.");
-                    return;
+                    case 0:
+                    {
+                        var meta = NetworkInfo.GetPrimaryMetadata();
+                        if (meta is null)
+                        {
+                            AppLogger.Error("No active IPv4 network interface found.");
+                            return;
+                        }
+                        responseJson = JsonSerializer.Serialize(meta);
+                        AppLogger.Info($"Sent metadata to {client.Client.RemoteEndPoint}");
+                        break;
+                    }
+                    case 1:
+                    {
+                        var nonce = UnlockService.IssueChallenge();
+                        responseJson = JsonSerializer.Serialize(new { Nonce = nonce });
+                        AppLogger.Info($"Issued unlock challenge to {client.Client.RemoteEndPoint}");
+                        break;
+                    }
+                    case 2:
+                    {
+                        var (ok, msg) = UnlockService.VerifyAndUnlock(req.MacAddress, req.Nonce, req.Signature);
+                        responseJson = JsonSerializer.Serialize(new { Success = ok, Message = msg, Error = ok ? null : msg });
+                        AppLogger.Info($"Unlock request from {client.Client.RemoteEndPoint}: ok={ok}, msg={msg}");
+                        break;
+                    }
+                    default:
+                        AppLogger.Info($"Unknown TCP request type: {req.Request.Value}");
+                        return;
                 }
 
-                var json = JsonSerializer.Serialize(meta);
-                var bytes = Encoding.ASCII.GetBytes(json);
+                var bytes = Encoding.ASCII.GetBytes(responseJson);
                 await stream.WriteAsync(bytes, ct);
                 await stream.FlushAsync(ct);
-
-                AppLogger.Info($"Sent metadata to {client.Client.RemoteEndPoint}: {json}");
             }
             catch (Exception ex)
             {

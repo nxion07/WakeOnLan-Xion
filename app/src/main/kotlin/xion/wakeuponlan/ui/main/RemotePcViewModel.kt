@@ -22,7 +22,8 @@ data class SavedDevice(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val ipAddress: String,
-    val macAddress: String
+    val macAddress: String,
+    val pairingKey: String = ""
 )
 
 data class RemotePcUiState(
@@ -249,6 +250,55 @@ class RemotePcViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(statusMessage = null) }
     }
 
+    fun updatePairingKey(deviceId: String, pairingKey: String) {
+        _uiState.update { state ->
+            val updated = state.devices.map { d ->
+                if (d.id == deviceId) d.copy(pairingKey = pairingKey.trim()) else d
+            }
+            persistDevices(updated, state.selectedDeviceId)
+            state.copy(
+                devices = updated,
+                statusMessage = "Pairing key saved",
+                isError = false
+            )
+        }
+    }
+
+    fun unlockSelectedDevice() {
+        val target = _uiState.value.selectedDevice
+        if (target == null) {
+            _uiState.update { it.copy(statusMessage = "Tap + to add a PC first.", isError = true) }
+            return
+        }
+        if (target.pairingKey.isBlank()) {
+            _uiState.update { it.copy(statusMessage = "Set Pairing Key for ${target.name} first.", isError = true) }
+            return
+        }
+        viewModelScope.launch {
+            RemotePcClient.sendUnlockRequest(
+                ipAddress = target.ipAddress,
+                macAddress = target.macAddress,
+                pairingKey = target.pairingKey
+            ).fold(
+                onSuccess = { msg ->
+                    _uiState.update { it.copy(statusMessage = msg, isError = false) }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = "Unlock failed: ${err.message}",
+                            isError = true
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun reportError(message: String) {
+        _uiState.update { it.copy(statusMessage = message, isError = true) }
+    }
+
     fun checkForAppUpdate() {
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingUpdate = true, statusMessage = null) }
@@ -314,7 +364,8 @@ class RemotePcViewModel(application: Application) : AndroidViewModel(application
                         id = o.optString("id", UUID.randomUUID().toString()),
                         name = o.optString("name", "Main PC"),
                         ipAddress = o.optString("ip", ""),
-                        macAddress = o.optString("mac", "")
+                        macAddress = o.optString("mac", ""),
+                        pairingKey = o.optString("pairingKey", "")
                     )
                 }
             }.getOrDefault(emptyList())
@@ -339,6 +390,7 @@ class RemotePcViewModel(application: Application) : AndroidViewModel(application
                     .put("name", d.name)
                     .put("ip", d.ipAddress)
                     .put("mac", d.macAddress)
+                    .put("pairingKey", d.pairingKey)
             )
         }
         prefs.edit()

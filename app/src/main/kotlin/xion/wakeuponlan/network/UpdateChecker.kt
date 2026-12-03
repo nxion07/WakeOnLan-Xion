@@ -2,7 +2,6 @@ package xion.wakeuponlan.network
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -14,9 +13,7 @@ data class AppUpdateResult(
 )
 
 object UpdateChecker {
-    const val CURRENT_VERSION = "1.0.1"
-
-    // Update this to "username/repo" once your GitHub repository is created.
+    const val CURRENT_VERSION = "1.1.0"
     const val GITHUB_REPO = "nxion07/WakeOnLan-Xion"
 
     val isConfigured: Boolean
@@ -26,41 +23,33 @@ object UpdateChecker {
         runCatching {
             require(isConfigured) { "GitHub repository is not configured yet." }
 
-            val conn = (URL("https://api.github.com/repos/$GITHUB_REPO/releases/latest").openConnection() as HttpURLConnection).apply {
+            val conn = (URL("https://github.com/$GITHUB_REPO/releases/latest").openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                requestMethod = "HEAD"
                 connectTimeout = 10_000
                 readTimeout = 10_000
-                setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "WakeUpOnLan-xion-Android/$CURRENT_VERSION")
             }
 
             try {
                 val code = conn.responseCode
-                if (code !in 200..299) {
-                    error("GitHub API returned HTTP $code")
+                if (code !in 200..399) {
+                    error("GitHub returned HTTP $code")
                 }
 
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(body)
-                val tag = json.optString("tag_name", "0.0.0").trimStart('v', 'V')
-                val htmlUrl = json.optString("html_url", "https://github.com/$GITHUB_REPO/releases")
-
-                var apkUrl = htmlUrl
-                val assets = json.optJSONArray("assets")
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.getJSONObject(i)
-                        val name = asset.optString("name", "")
-                        if (name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = asset.optString("browser_download_url", htmlUrl)
-                            break
-                        }
-                    }
+                val finalUrl = conn.url.toString()
+                val tagSegment = finalUrl.substringAfterLast('/', "")
+                val latestVersion = tagSegment.trimStart('v', 'V')
+                if (latestVersion.isBlank() || !latestVersion.first().isDigit()) {
+                    error("No published releases found yet.")
                 }
+
+                val apkUrl = "https://github.com/$GITHUB_REPO/releases/download/$tagSegment/WakeOnLan-Xion.apk"
 
                 AppUpdateResult(
                     currentVersion = CURRENT_VERSION,
-                    latestVersion = tag,
-                    hasUpdate = isNewerVersion(tag, CURRENT_VERSION),
+                    latestVersion = latestVersion,
+                    hasUpdate = isNewerVersion(latestVersion, CURRENT_VERSION),
                     downloadUrl = apkUrl
                 )
             } finally {

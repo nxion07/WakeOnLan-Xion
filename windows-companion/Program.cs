@@ -127,6 +127,14 @@ internal sealed class StatusForm : Form
         };
         _startupCheck.CheckedChanged += (_, _) => onToggleStartup(_startupCheck.Checked);
 
+        var unlockSetupButton = CreateButton("Fingerprint Unlock Setup", new Point(200, 204), new Size(200, 30), Color.FromArgb(24, 48, 72), Color.White);
+        unlockSetupButton.Click += (_, _) =>
+        {
+            using var dlg = new UnlockSetupForm();
+            dlg.ShowDialog(this);
+            RefreshInfo();
+        };
+
         _firewallButton = CreateButton("Allow Port 20388 in Firewall", new Point(20, 242), new Size(210, 34), Color.White, Color.Black);
         _firewallButton.Click += (_, _) =>
         {
@@ -148,7 +156,7 @@ internal sealed class StatusForm : Form
 
         Controls.AddRange(
         [
-            title, _statusLabel, infoPanel, _startupCheck,
+            title, _statusLabel, infoPanel, _startupCheck, unlockSetupButton,
             _firewallButton, updateButton, logsButton, hideButton, quitButton
         ]);
 
@@ -395,5 +403,147 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
         base.ExitThreadCore();
+    }
+}
+
+internal sealed class UnlockSetupForm : Form
+{
+    private readonly TextBox _pairingBox;
+    private readonly TextBox _domainBox;
+    private readonly TextBox _userBox;
+    private readonly TextBox _passBox;
+    private readonly Label _credStatus;
+
+    public UnlockSetupForm()
+    {
+        Text = "Fingerprint Unlock Setup";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(430, 355);
+        BackColor = Color.FromArgb(12, 12, 16);
+        ForeColor = Color.White;
+        Font = new Font("Segoe UI", 9.5f);
+
+        var lblPair = new Label { Text = "Pairing Key (enter this in the Android app):", Location = new Point(20, 16), AutoSize = true };
+        _pairingBox = new TextBox
+        {
+            Text = UnlockService.GetOrCreatePairingKey(),
+            ReadOnly = true,
+            Location = new Point(20, 40),
+            Size = new Size(275, 25),
+            BackColor = Color.FromArgb(24, 24, 28),
+            ForeColor = Color.FromArgb(100, 210, 255),
+            Font = new Font("Consolas", 9.5f)
+        };
+        var btnCopy = new Button { Text = "Copy", Location = new Point(305, 39), Size = new Size(50, 26), FlatStyle = FlatStyle.Flat };
+        btnCopy.Click += (_, _) => Clipboard.SetText(_pairingBox.Text);
+
+        var btnRegen = new Button { Text = "New", Location = new Point(360, 39), Size = new Size(50, 26), FlatStyle = FlatStyle.Flat };
+        btnRegen.Click += (_, _) => _pairingBox.Text = UnlockService.RegeneratePairingKey();
+
+        var lblCreds = new Label { Text = "Windows Account (encrypted locally with DPAPI):", Location = new Point(20, 82), AutoSize = true };
+        var lblDom = new Label { Text = "Domain / PC:", Location = new Point(20, 110), AutoSize = true, ForeColor = Color.Gainsboro };
+        _domainBox = new TextBox { Text = Environment.UserDomainName, Location = new Point(120, 107), Size = new Size(290, 25), BackColor = Color.FromArgb(24, 24, 28), ForeColor = Color.White };
+
+        var lblUser = new Label { Text = "Username:", Location = new Point(20, 144), AutoSize = true, ForeColor = Color.Gainsboro };
+        _userBox = new TextBox { Text = Environment.UserName, Location = new Point(120, 141), Size = new Size(290, 25), BackColor = Color.FromArgb(24, 24, 28), ForeColor = Color.White };
+
+        var lblPass = new Label { Text = "Password:", Location = new Point(20, 178), AutoSize = true, ForeColor = Color.Gainsboro };
+        _passBox = new TextBox { UseSystemPasswordChar = true, Location = new Point(120, 175), Size = new Size(290, 25), BackColor = Color.FromArgb(24, 24, 28), ForeColor = Color.White };
+
+        _credStatus = new Label
+        {
+            Text = UnlockService.HasStoredCredentials() ? "Saved credentials: Configured" : "Saved credentials: Not set yet",
+            Location = new Point(20, 214),
+            AutoSize = true,
+            ForeColor = UnlockService.HasStoredCredentials() ? Color.FromArgb(80, 220, 130) : Color.FromArgb(255, 180, 70)
+        };
+
+        var btnSaveCreds = new Button
+        {
+            Text = "Save Encrypted Credentials",
+            Location = new Point(20, 244),
+            Size = new Size(390, 34),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.White,
+            ForeColor = Color.Black
+        };
+        btnSaveCreds.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(_userBox.Text) || string.IsNullOrEmpty(_passBox.Text))
+            {
+                MessageBox.Show("Username and password are required.", "Fingerprint Unlock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            UnlockService.SaveCredentials(_userBox.Text.Trim(), _domainBox.Text.Trim(), _passBox.Text);
+            _passBox.Clear();
+            _credStatus.Text = "Saved credentials: Configured";
+            _credStatus.ForeColor = Color.FromArgb(80, 220, 130);
+            MessageBox.Show("Credentials encrypted with DPAPI and saved.", "Fingerprint Unlock", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+
+        var btnInstallProvider = new Button
+        {
+            Text = "Install / Register Windows Unlock Provider (Admin)",
+            Location = new Point(20, 290),
+            Size = new Size(390, 34),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(28, 36, 48),
+            ForeColor = Color.White
+        };
+        btnInstallProvider.Click += (_, _) => InstallCredentialProvider();
+
+        Controls.AddRange(
+        [
+            lblPair, _pairingBox, btnCopy, btnRegen,
+            lblCreds, lblDom, _domainBox, lblUser, _userBox, lblPass, _passBox,
+            _credStatus, btnSaveCreds, btnInstallProvider
+        ]);
+    }
+
+    private static void InstallCredentialProvider()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        var dllPath = Path.Combine(baseDir, "WakeUpOnLanCredProvider.dll");
+        if (!File.Exists(dllPath))
+        {
+            MessageBox.Show(
+                "WakeUpOnLanCredProvider.dll was not found next to WakeUpOnLan-xion.exe.\nDownload both from the GitHub Release.",
+                "Missing Credential Provider DLL",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning
+            );
+            return;
+        }
+
+        var sys32Dll = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WakeUpOnLanCredProvider.dll");
+        var clsid = UnlockService.CredProviderClsid;
+        var cmd =
+            $"copy /Y \"{dllPath}\" \"{sys32Dll}\" && " +
+            $"reg add \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\{clsid}\" /ve /d \"WakeUpOnLan-xion Unlock\" /f && " +
+            $"reg add \"HKLM\\SOFTWARE\\Classes\\CLSID\\{clsid}\" /ve /d \"WakeUpOnLan-xion Unlock\" /f && " +
+            $"reg add \"HKLM\\SOFTWARE\\Classes\\CLSID\\{clsid}\\InprocServer32\" /ve /d \"WakeUpOnLanCredProvider.dll\" /f && " +
+            $"reg add \"HKLM\\SOFTWARE\\Classes\\CLSID\\{clsid}\\InprocServer32\" /v ThreadingModel /d Apartment /f";
+
+        try
+        {
+            var proc = Process.Start(new ProcessStartInfo("cmd.exe", $"/c {cmd}")
+            {
+                Verb = "runas",
+                UseShellExecute = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            proc?.WaitForExit(10000);
+            if (proc?.ExitCode == 0)
+            {
+                MessageBox.Show("Windows Credential Provider registered successfully!", "WakeUpOnLan-xion", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Registration failed: {ex.Message}", "WakeUpOnLan-xion", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 }

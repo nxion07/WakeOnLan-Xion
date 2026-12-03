@@ -1,13 +1,11 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Reflection;
-using System.Text.Json;
 
 namespace WakeUpOnLanXion.Companion;
 
 public static class UpdateService
 {
-    // Update this to "username/repo" once your GitHub repository is created.
     public const string GitHubRepo = "nxion07/WakeOnLan-Xion";
 
     private static readonly HttpClient Http = new()
@@ -18,7 +16,6 @@ public static class UpdateService
     static UpdateService()
     {
         Http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("WakeUpOnLan-xion", CurrentVersionString));
-        Http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
     }
 
     public static Version CurrentVersion =>
@@ -37,7 +34,7 @@ public static class UpdateService
             if (manual)
             {
                 MessageBox.Show(
-                    "GitHub repository is not configured yet.\nSet UpdateService.GitHubRepo to \"your-username/WakeOnLan-Xion\".",
+                    "GitHub repository is not configured yet.",
                     "WakeUpOnLan-xion Updates",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information
@@ -48,8 +45,10 @@ public static class UpdateService
 
         try
         {
-            var url = $"https://api.github.com/repos/{GitHubRepo}/releases/latest";
-            using var resp = await Http.GetAsync(url);
+            // Follow https://github.com/<repo>/releases/latest redirect (avoids api.github.com 60/hr rate limit)
+            var latestPageUrl = $"https://github.com/{GitHubRepo}/releases/latest";
+            using var req = new HttpRequestMessage(HttpMethod.Head, latestPageUrl);
+            using var resp = await Http.SendAsync(req);
             if (!resp.IsSuccessStatusCode)
             {
                 if (manual)
@@ -64,13 +63,21 @@ public static class UpdateService
                 return;
             }
 
-            using var stream = await resp.Content.ReadAsStreamAsync();
-            using var doc = await JsonDocument.ParseAsync(stream);
-            var root = doc.RootElement;
+            var finalUrl = resp.RequestMessage?.RequestUri?.ToString() ?? string.Empty;
+            var tagSegment = finalUrl.Split('/').LastOrDefault() ?? string.Empty;
+            var versionText = tagSegment.TrimStart('v', 'V');
 
-            var tag = root.GetProperty("tag_name").GetString()?.TrimStart('v', 'V') ?? "0.0.0";
-            if (!Version.TryParse(tag, out var latestVersion))
+            if (!Version.TryParse(versionText, out var latestVersion))
             {
+                if (manual)
+                {
+                    MessageBox.Show(
+                        "No published releases found yet.",
+                        "WakeUpOnLan-xion Updates",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information
+                    );
+                }
                 return;
             }
 
@@ -88,33 +95,7 @@ public static class UpdateService
                 return;
             }
 
-            string? exeDownloadUrl = null;
-            if (root.TryGetProperty("assets", out var assets))
-            {
-                foreach (var asset in assets.EnumerateArray())
-                {
-                    var name = asset.GetProperty("name").GetString() ?? "";
-                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                    {
-                        exeDownloadUrl = asset.GetProperty("browser_download_url").GetString();
-                        break;
-                    }
-                }
-            }
-
-            if (string.IsNullOrEmpty(exeDownloadUrl))
-            {
-                if (manual)
-                {
-                    MessageBox.Show(
-                        $"Update v{latestVersion} is available, but no .exe asset was found in the release.",
-                        "WakeUpOnLan-xion Updates",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information
-                    );
-                }
-                return;
-            }
+            var exeDownloadUrl = $"https://github.com/{GitHubRepo}/releases/download/{tagSegment}/WakeUpOnLan-xion.exe";
 
             var answer = MessageBox.Show(
                 $"A new version (v{latestVersion}) is available (current: v{CurrentVersionString}).\n\nDownload and install now?",

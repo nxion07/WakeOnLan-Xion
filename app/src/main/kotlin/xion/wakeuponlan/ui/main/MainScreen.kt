@@ -2,6 +2,10 @@ package xion.wakeuponlan.ui.main
 
 import android.content.Intent
 import android.net.Uri
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +33,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -90,9 +96,11 @@ fun MainScreen(
     viewModel: RemotePcViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Devices, 1 = Settings
     var showAddSheet by remember { mutableStateOf(false) }
     var actionTarget by remember { mutableStateOf<SavedDevice?>(null) }
+    var pairingTarget by remember { mutableStateOf<SavedDevice?>(null) }
 
     state.pendingCommand?.let { pending ->
         val target = state.selectedDevice
@@ -146,6 +154,30 @@ fun MainScreen(
         DeviceActionsSheet(
             device = target,
             onDismiss = { actionTarget = null },
+            onUnlockFingerprint = {
+                actionTarget = null
+                viewModel.selectDevice(target.id)
+                if (target.pairingKey.isBlank()) {
+                    pairingTarget = target
+                } else {
+                    val activity = context as? FragmentActivity
+                    if (activity == null) {
+                        viewModel.reportError("Biometric prompt requires FragmentActivity.")
+                    } else {
+                        authenticateWithFingerprint(
+                            activity = activity,
+                            title = "Unlock ${target.name}",
+                            subtitle = "Verify your fingerprint to unlock your Windows PC",
+                            onSuccess = { viewModel.unlockSelectedDevice() },
+                            onError = { msg -> viewModel.reportError(msg) }
+                        )
+                    }
+                }
+            },
+            onEditPairingKey = {
+                actionTarget = null
+                pairingTarget = target
+            },
             onWake = {
                 viewModel.selectDevice(target.id)
                 viewModel.wakeSelectedDevice()
@@ -159,6 +191,50 @@ fun MainScreen(
             onDelete = {
                 viewModel.removeDevice(target.id)
                 actionTarget = null
+            }
+        )
+    }
+
+    pairingTarget?.let { target ->
+        var keyInput by remember(target.id) { mutableStateOf(target.pairingKey) }
+        AlertDialog(
+            onDismissRequest = { pairingTarget = null },
+            containerColor = CardSurface,
+            title = { Text("Pair ${target.name}", color = Color.White) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter the Pairing Key from WakeUpOnLan-xion on your PC:",
+                        color = MutedText,
+                        fontSize = 13.sp
+                    )
+                    OutlinedTextField(
+                        value = keyInput,
+                        onValueChange = { keyInput = it },
+                        label = { Text("Pairing Key") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.updatePairingKey(target.id, keyInput)
+                        pairingTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black
+                    )
+                ) {
+                    Text("Save Key")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pairingTarget = null }) {
+                    Text("Cancel", color = Color.White)
+                }
             }
         )
     }
@@ -537,6 +613,8 @@ private fun BottomTabItem(
 private fun DeviceActionsSheet(
     device: SavedDevice,
     onDismiss: () -> Unit,
+    onUnlockFingerprint: () -> Unit,
+    onEditPairingKey: () -> Unit,
     onWake: () -> Unit,
     onCommand: (DeviceCommandType) -> Unit,
     onDelete: () -> Unit
@@ -571,17 +649,36 @@ private fun DeviceActionsSheet(
                         fontSize = 13.sp
                     )
                 }
-                TextButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Remove",
-                        tint = Color(0xFFFF6961)
-                    )
+                Row {
+                    TextButton(onClick = onEditPairingKey) {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = "Pairing Key",
+                            tint = Color.White
+                        )
+                    }
+                    TextButton(onClick = onDelete) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Remove",
+                            tint = Color(0xFFFF6961)
+                        )
+                    }
                 }
             }
 
             HorizontalDivider(color = BorderGray)
 
+            SheetActionButton(
+                label = if (device.pairingKey.isBlank()) {
+                    "Pair for Fingerprint Unlock"
+                } else {
+                    "Unlock PC (Fingerprint)"
+                },
+                icon = Icons.Rounded.Fingerprint,
+                tint = Color(0xFF64D2FF),
+                onClick = onUnlockFingerprint
+            )
             SheetActionButton(
                 label = "Wake (Magic Packet)",
                 icon = Icons.Rounded.PlayArrow,
@@ -941,22 +1038,66 @@ private fun SettingsContent(
 
                     val update = state.updateResult
                     if (update != null && update.hasUpdate) {
-                        Button(
-                            onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl))
-                                context.startActivity(intent)
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = Color.Black
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Download v${update.latestVersion}")
-                        }
-                    }
+        Button(
+            onClick = {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl))
+                context.startActivity(intent)
+            },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White,
+                contentColor = Color.Black
+            ),
+            modifier = Modifier.weight(1f)
+        ) {
+            Text("Download v${update.latestVersion}")
+        }
+        }
+    }
+}
+}
+}
+}
+
+private fun authenticateWithFingerprint(
+    activity: FragmentActivity,
+    title: String,
+    subtitle: String,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val manager = BiometricManager.from(activity)
+    val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+        BiometricManager.Authenticators.BIOMETRIC_WEAK
+    if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+        onError("Fingerprint authentication is not available or not enrolled on this phone.")
+        return
+    }
+
+    val executor = ContextCompat.getMainExecutor(activity)
+    val prompt = BiometricPrompt(
+        activity,
+        executor,
+        object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                onSuccess()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                    errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                ) {
+                    onError(errString.toString())
                 }
             }
         }
-    }
+    )
+
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle(title)
+        .setSubtitle(subtitle)
+        .setNegativeButtonText("Cancel")
+        .setAllowedAuthenticators(authenticators)
+        .build()
+
+    prompt.authenticate(info)
 }

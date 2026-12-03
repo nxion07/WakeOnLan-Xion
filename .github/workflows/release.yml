@@ -1,4 +1,4 @@
-name: Release Build (Windows EXE + Android APK)
+name: Release Build (Windows EXE + CredProvider DLL + Android APK)
 
 on:
   push:
@@ -20,6 +20,19 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build Credential Provider DLL
+        run: |
+          New-Item -ItemType Directory -Force -Path windows-companion/release | Out-Null
+          cl.exe /nologo /O2 /EHsc /MD /LD `
+            windows-cred-provider/WakeUpOnLanCredProvider.cpp `
+            /Fe:windows-companion/release/WakeUpOnLanCredProvider.dll `
+            /link /DEF:windows-cred-provider/exports.def
+
       - name: Publish Single-File Windows EXE
         run: |
           dotnet publish windows-companion/WakeUpOnLan-xion.csproj `
@@ -32,8 +45,10 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-exe
-          path: windows-companion/release/WakeUpOnLan-xion.exe
+          name: windows-artifacts
+          path: |
+            windows-companion/release/WakeUpOnLan-xion.exe
+            windows-companion/release/WakeUpOnLanCredProvider.dll
 
   build-android:
     runs-on: ubuntu-latest
@@ -77,5 +92,6 @@ jobs:
         with:
           files: |
             WakeUpOnLan-xion.exe
+            WakeUpOnLanCredProvider.dll
             WakeOnLan-Xion.apk
           generate_release_notes: true

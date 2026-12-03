@@ -16,6 +16,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 enum class DeviceCommandType(
     val code: Int,
@@ -132,6 +134,85 @@ object RemotePcClient {
                 socket.send(packet)
             }
         }
+    }
+
+    /**
+     * Performs an HMAC-SHA256 challenge-response unlock request over TCP port 20388.
+     */
+    suspend fun sendUnlockRequest(
+        ipAddress: String,
+        macAddress: String,
+        pairingKey: String,
+        timeoutMs: Int = 3500
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanIp = ipAddress.trim()
+            val cleanMac = macAddress.trim().uppercase()
+            val cleanKey = pairingKey.trim()
+            require(cleanIp.isNotEmpty()) { "IP address is required" }
+            require(cleanMac.isNotEmpty()) { "MAC address is required" }
+            require(cleanKey.isNotEmpty()) { "Pairing key is required" }
+
+            // Step 1: Request one-time nonce challenge
+            val nonce = Socket().use { socket ->
+                socket.soTimeout = timeoutMs
+                socket.connect(InetSocketAddress(cleanIp, REMOTE_PORT), timeoutMs)
+                val req = JSONObject().put("Request", 1).toString()
+                socket.getOutputStream().apply {
+                    write(req.toByteArray(Charsets.US_ASCII))
+                    flush()
+                }
+                val resp = readAllAscii(socket)
+                val json = JSONObject(resp)
+                json.optString("Nonce").also {
+                    require(it.isNotEmpty()) { json.optString("Error", "No challenge nonce received") }
+                }
+            }
+
+            // Step 2: Sign nonce + MAC with pairingKey and send unlock request
+            val signature = hmacSha256Hex(cleanKey, "$nonce|$cleanMac")
+            Socket().use { socket ->
+                socket.soTimeout = timeoutMs
+                socket.connect(InetSocketAddress(cleanIp, REMOTE_PORT), timeoutMs)
+                val req = JSONObject()
+                    .put("Request", 2)
+                    .put("MacAddress", cleanMac)
+                    .put("Nonce", nonce)
+                    .put("Signature", signature)
+                    .toString()
+                socket.getOutputStream().apply {
+                    write(req.toByteArray(Charsets.US_ASCII))
+                    flush()
+                }
+                val resp = readAllAscii(socket)
+                val json = JSONObject(resp)
+                if (!json.optBoolean("Success", false)) {
+                    error(json.optString("Error", "Unlock rejected by PC"))
+                }
+                json.optString("Message", "Unlock signal sent")
+            }
+        }
+    }
+
+    private fun readAllAscii(socket: Socket): String {
+        val input = socket.getInputStream()
+        val buffer = ByteArray(1024)
+        val baos = ByteArrayOutputStream()
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            baos.write(buffer, 0, read)
+        }
+        val str = baos.toString(Charsets.US_ASCII.name()).trim()
+        if (str.isEmpty()) error("Empty response from PC")
+        return str
+    }
+
+    private fun hmacSha256Hex(secret: String, data: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        return mac.doFinal(data.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
     }
 
     /**
