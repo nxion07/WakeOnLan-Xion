@@ -1,4 +1,4 @@
-# WakeOnLan-Xion (`WakeUpOnLan-xion`)
+# WakeOnLan (`by xion`)
 
 A self-hosted **Wake-on-LAN**, **Remote Power Control**, and **Mobile Biometric Fingerprint Unlock** suite for **Windows** and **Android** over local Wi-Fi.
 
