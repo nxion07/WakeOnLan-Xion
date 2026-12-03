@@ -14,7 +14,7 @@ data class AppUpdateResult(
 )
 
 object UpdateChecker {
-    const val CURRENT_VERSION = "1.0.0"
+    const val CURRENT_VERSION = "1.0.1"
 
     // Update this to "username/repo" once your GitHub repository is created.
     const val GITHUB_REPO = "nxion07/WakeOnLan-Xion"

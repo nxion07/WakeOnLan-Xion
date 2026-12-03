@@ -150,7 +150,7 @@ object RemotePcClient {
                         val candidate = "$prefix.$host"
                         if (candidate == baseIp) return@async null
                         semaphore.withPermit {
-                            fetchMetadata(candidate, timeoutMs = 450).getOrNull()
+                            fetchMetadata(candidate, timeoutMs = 700).getOrNull()
                         }
                     }
                 }.awaitAll().filterNotNull()
