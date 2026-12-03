@@ -493,7 +493,20 @@ internal sealed class UnlockSetupForm : Form
             BackColor = Color.FromArgb(28, 36, 48),
             ForeColor = Color.White
         };
-        btnInstallProvider.Click += (_, _) => InstallCredentialProvider();
+        btnInstallProvider.Click += async (_, _) =>
+        {
+            btnInstallProvider.Enabled = false;
+            btnInstallProvider.Text = "Installing Credential Provider...";
+            try
+            {
+                await InstallCredentialProviderAsync();
+            }
+            finally
+            {
+                btnInstallProvider.Text = "Install / Register Windows Unlock Provider (Admin)";
+                btnInstallProvider.Enabled = true;
+            }
+        };
 
         Controls.AddRange(
         [
@@ -503,19 +516,30 @@ internal sealed class UnlockSetupForm : Form
         ]);
     }
 
-    private static void InstallCredentialProvider()
+    private static async Task InstallCredentialProviderAsync()
     {
         var baseDir = AppContext.BaseDirectory;
         var dllPath = Path.Combine(baseDir, "WakeUpOnLanCredProvider.dll");
         if (!File.Exists(dllPath))
         {
-            MessageBox.Show(
-                "WakeUpOnLanCredProvider.dll was not found next to WakeUpOnLan-xion.exe.\nDownload both from the GitHub Release.",
-                "Missing Credential Provider DLL",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning
-            );
-            return;
+            try
+            {
+                var downloadUrl = $"https://github.com/{UpdateService.GitHubRepo}/releases/latest/download/WakeUpOnLanCredProvider.dll";
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+                http.DefaultRequestHeaders.UserAgent.ParseAdd($"WakeUpOnLan-xion/{UpdateService.CurrentVersionString}");
+                var bytes = await http.GetByteArrayAsync(downloadUrl);
+                await File.WriteAllBytesAsync(dllPath, bytes);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"Failed to download WakeUpOnLanCredProvider.dll:\n{ex.Message}",
+                    "Download Failed",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error
+                );
+                return;
+            }
         }
 
         var sys32Dll = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WakeUpOnLanCredProvider.dll");
