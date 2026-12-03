@@ -14,6 +14,7 @@
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "user32.lib")
 
 // {8A4E9C21-5F3B-4D7A-9E12-7B6C4D5E8F90}
 DEFINE_GUID(CLSID_WakeUpOnLanCredProvider,
